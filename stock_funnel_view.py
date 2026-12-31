@@ -49,21 +49,37 @@ def funnel(d, hide=frozenset()):
             '<p class=note>In tests from July 2025 to December 2026, 21% of the first 30 reached +15% before falling 7%, and 47% fell 7% first. The rules were chosen on those same months, so expect less.</p></details>')
 def money(v): v = round(v); return f"<span class={'sf-up' if v > 0 else 'sf-dn' if v < 0 else ''!r}>{'+' if v > 0 else '-' if v < 0 else ''}${abs(v):,}</span>"
 OLDER = 25      # trades shown before the rest is folded away
+def span(v):
+    """One result, or from the lowest to the highest when the selling rules differ."""
+    a, b = money(min(v)), money(max(v)); return a if a == b else f'{a} to {b}'
 def paper(p, hide=lambda h: False):
-    """p: stock_funnel_paper.load(). hide(pick): True for one that must not show; the pots are then worked out without it."""
+    """p: stock_funnel_paper.load(). hide(pick): True for one that must not show; the pots are then worked out without it.
+    First one line for each stock, then the selling rules. They are only compared once their results differ."""
     if not p: return '<h2>Paper Trade (2)</h2><p class=note>No picked stocks yet.</p>'
-    z = SP.show(p['state'], p['picks'], p['spy'], hide); W = {'open': 'open', 'stop': 'stopped', 'target': 'reached target', 'time': 'one month over'}; n = 'sf-n'; R = z['rows']
-    cell = lambda r: '–' if r is None else 'not bought' if r == 'skipped' else f'{money(r[0])}<div class=note>{W[r[1]]}</div>'
-    now = '' if not z['n'] else ('<h2>Now</h2>' + table([('how it is sold', 'sf-s'), ('pot now', n), ('profit', n), ('bought', n), ('open', n), ('reached target', n), ('stopped', n), ('cash', n)], [[e(x[0]), f'<b>${r[0]:,.0f}</b>', money(r[0] - SP.POT), r[2], r[3], r[4], r[5], f'${r[1]:,.0f}'] for x, r in zip(SP.EXITS, z['ways'])], True)
-        + (f"<div class=note>$10,000 in the S&amp;P 500 since {day(z['start'])}: ${SP.POT * (1 + z['spy'] / 100):,.0f} ({z['spy']:+.1f}%).</div>" if z['spy'] is not None else ''))
-    head = [('stock', ''), ('sector', ''), ('risk', ''), ('picked', ''), ('bought', ''), ('price then', n), *((x[5], n) for x in SP.EXITS)]
-    rows = [[f"<b>{link(h, h['t'])}</b><div class=note>{e(h['name'])}</div>", e(h['sector']), level(h['level']), day(h['date']), day(h['bought']) if h['bought'] else 'next market open' if None in h['res'] else 'not bought', usd(h['price']), *map(cell, h['res'])] for h in R]
+    z = SP.show(p['state'], p['picks'], p['spy'], hide); W = {'open': 'open', 'stop': 'stopped', 'target': 'reached target', 'time': 'one month over'}; n = 'sf-n'; R = z['rows']; six = len(SP.EXITS); last = {}
+    for w in p['state']['ways'].values():
+        for t in w['trades']: last[SP.key(t)] = max(last.get(SP.key(t), ('', 0, 0)), (t['seen'], t['close'], t['put']))
+    def line(h):
+        r = [x for x in h['res'] if x and x != 'skipped']; sold = sum(x[1] != 'open' for x in r); stock = f"<b>{link(h, h['t'])}</b><div class=note>{e(h['name'])}</div>"
+        if not r: return [stock, 'next market open' if None in h['res'] else 'not bought', '–', '–', '–']
+        _, close, put = last[SP.key(h)]; v = [x[0] for x in r]; a, b = pct(100 * min(v) / put), pct(100 * max(v) / put)
+        return [stock, f"<b>{span(v)}</b><div class=note>{a if a == b else f'{a} to {b}'}</div>" + (f"<div class=note>sold by {sold} of {len(r)} rules</div>" if sold else ''), f"{usd(h['price'])}<div class=note>{day(h['bought'])}</div>", usd(close) if sold < len(r) else 'sold', f'${put:,.0f}']
+    top = [('stock', ''), ('up or down', n), ('bought at', n), ('price now', n), ('put in', n)]; cut = lambda head, rows: table(head, rows[:OLDER], True) + (f'<details class=why><summary>Older picks: {len(rows) - OLDER}</summary>' + table(head, rows[OLDER:], True) + '</details>' if len(rows) > OLDER else '')
+    gain = [r[0] - SP.POT for r in z['ways']]; same = len({(tuple(r)) for r in z['ways']}) == 1 and z['ways'][0][2] == z['ways'][0][3]; k = z['ways'][0]
+    how = f"Pretend money, no real orders. Each picked stock gets ${SP.EACH:,} from a pot of ${SP.POT:,}. The rest stays in cash."
+    if not z['n']: total = f"Nothing is bought yet. Cash kept for later picks: <b>${max(0, SP.POT - SP.EACH * len(R)):,}</b>."
+    elif same: total = f"{'This stock is' if k[2] == 1 else f'Together these {k[2]} stocks are'} at <b>{money(gain[0])}</b> so far, trading costs included. With ${k[1]:,.0f} in cash, the pot is now <b>${k[0]:,.0f}</b>."
+    else: total = f"So far the result is <b>{span(gain)}</b>, depending on when we sell, trading costs included. The rules are compared below."
+    spy = f"<p class=note>The same ${SP.POT:,} in the S&amp;P 500 since {day(z['start'])}: {money(SP.POT * z['spy'] / 100)}. Part of our pot is in cash, so this is only a rough comparison.</p>" if z['spy'] is not None else ''
+    if not z['n'] or same: rules = f"<p>We test {six} rules for when to sell. {'Nothing is sold yet, so all of them have the same result. They are compared here after the first sale.' if z['n'] else 'They are compared here after the first sale.'}</p><ul>" + ''.join(f'<li>{e(x[0])}</li>' for x in SP.EXITS) + '</ul>'
+    else:
+        cell = lambda r: '–' if r is None else 'not bought' if r == 'skipped' else f'{money(r[0])}<div class=note>{W[r[1]]}</div>'
+        rules = f"<p>Each rule has its own ${SP.POT:,} and the same stocks.</p>" + table([('sell when', 'sf-s'), ('result', n), ('pot now', n), ('sold', n), ('still open', n)], [[e(x[0]), money(g), f'${r[0]:,.0f}', r[2] - r[3], r[3]] for x, r, g in zip(SP.EXITS, z['ways'], gain)], True)
+        rules += '<details class=why><summary>Each stock under each rule</summary>' + cut([('stock', ''), ('bought', ''), *((x[5], n) for x in SP.EXITS)], [[f"<b>{link(h, h['t'])}</b>", day(h['bought']) if h['bought'] else '–', *map(cell, h['res'])] for h in R]) + '</details>'
     twice = f"<div class=pend><b>Listed twice, counted once:</b> {e(', '.join(z['twice']))}.</div>" if z['twice'] else ''
-    return (CSS + f"<h2>Paper Trade (2): $10,000 on Stock Funnel picks</h2><div class=note>Simulated, no orders. Each picked stock gets ${SP.EACH:,} at the next market open, and the rest stays in cash for later picks. {len(SP.EXITS)} ways of selling run side by side on the same stocks, each with its own ${SP.POT:,}.</div>"
-            f"<div class=note><b>Buys and sales are saved</b> and stay as first recorded, also when the page is reloaded. Each run adds the trading days that finished since the last one. Today's prices count towards the value, and a sale is recorded after the close.</div>"
-            f"<p><b>A few stocks cannot show whether the funnel or a way of selling works.</b> They only let you follow how it plays out.</p>{twice}{now}<h2>The stocks</h2><div class=note>One line for each pick. The last columns show the profit for each way of selling (stop / target).</div>" + table(head, rows[:OLDER], True)
-            + (f'<details class=why><summary>Older picks: {len(rows) - OLDER}</summary>' + table(head, rows[OLDER:], True) + '</details>' if len(rows) > OLDER else '')
-            + ('' if z['n'] else f"<p>Cash kept for later picks: <b>${max(0, SP.POT - SP.EACH * len(R)):,}</b>.</p>") + f"<div class=note>Prices to {day(p['day'])}. A trade lasts at most {SP.DAYS} trading days, with {100 * SP.COST:.1f}% cost a side. Parts of a share are allowed. If a day touches both the stop and the target, the stop counts. \"Not bought\" means that the pot still had the stock from an earlier pick, or had no cash.</div>")
+    return (CSS + f"<h2>Paper Trade (2): Stock Funnel picks</h2><div class=note>{how} Prices to {day(p['day'])}, updated by itself after every trading day.</div>{twice}" + cut(top, [line(h) for h in R]) + f'<p>{total}</p>{spy}<h2>When do we sell?</h2>{rules}'
+            f"<details class=why><summary>How it works</summary><ul><li>A picked stock is bought at the next market open.</li><li>A stop of 7% means: sell if the price falls 7% below the buying price.</li><li>A trade ends after {SP.DAYS} trading days at the latest.</li><li>Costs are {100 * SP.COST:.1f}% when buying and {100 * SP.COST:.1f}% when selling, so a small rise can still show a small loss. Up or down is after these costs.</li><li>If a day touches both the stop and the target, the stop counts.</li><li><b>Buys and sales are saved</b> and stay as first recorded. A sale is recorded after the close.</li><li>\"Not bought\" means that the pot still had the stock from an earlier pick, or had no cash.</li></ul></details>"
+            '<p class=note>A few stocks cannot show whether the funnel or a selling rule works.</p>')
 def tabs(d, p, guest, held, names):
     """[(id, name, html)] for s3_dashboard. held, names: every owner holding. On the guest page every line that names one is left out by itself. The lines are tested with the site's own guard (guest_view.leak_check), which stops the whole page build on a hit, so this filter must never let through more than that. A note replaces a tab only if its fixed text would still trip the guard."""
     trips = lambda s: bool(GV.leak_check(s, {t: 0 for t in held}, {}, lambda t: None) or [x for x in names if x and x.lower() in s.lower()]); out = []

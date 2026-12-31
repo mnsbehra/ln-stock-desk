@@ -95,14 +95,19 @@ def test_guest_list_drops_held_stocks_and_renumbers():
 def test_guest_paper_trades_look_as_if_the_held_stock_was_never_picked(tmp_path):
     bars = dict(PWR=[FLAT, (100, 120, 99, 118), (118, 119, 90, 91)]); p, _ = desk(tmp_path, D3, [FLAT, (100, 104, 98, 103), (103, 112, 102, 111)], **bars)
     only = [k for k in p['picks'] if k['t'] != 'PWR']; q, _ = desk(tmp_path / 'b', D3, [FLAT, (100, 104, 98, 103), (103, 112, 102, 111)], picks=only)
-    g = V.tabs(D, p, True, ['PWR'], ['Quanta Services'])[1][2]; assert g == V.paper(q) and 'Not available' not in g and '$8,000' in g and V.tabs(D, p, True, [], ['Quanta'])[1][2] == g
+    g = V.tabs(D, p, True, ['PWR'], ['Quanta Services'])[1][2]; assert g == V.paper(q) and 'Not available' not in g and 'PWR' not in g and V.tabs(D, p, True, [], ['Quanta'])[1][2] == g
     assert V.tabs(D, p, False, ['PWR'], ['Quanta Services'])[1][2] == V.paper(p) != g
+
+def test_each_stock_shows_when_how_much_at_what_price_and_the_change(tmp_path):
+    p, z = desk(tmp_path, D3, [FLAT, (100, 104, 99, 103), (103, 106, 102, 105)]); h = V.paper(p); up = 1000 * (1.05 * .997 / 1.003 - 1)
+    row = h[h.index('Quanta'):].split('</tr>')[0]; assert all(x in row for x in ('28 Dec', '$1,000', '$100.00', '$105.00', f'+${up:.0f}<', f'+{up / 10:.1f}%<')) and h.count('Nothing is sold yet') == 1 and 'Each stock under each rule' not in h
+    h = V.paper(desk(tmp_path, D3 + ['2026-12-30'], [FLAT, (100, 104, 99, 103), (103, 106, 102, 105), (105, 111, 104, 110)])[0]); assert 'sold by 1 of 6 rules' in h and 'Each stock under each rule' in h and 'Nothing is sold yet' not in h
 
 def test_a_ticker_inside_another_word_hides_nothing(tmp_path):
     p, _ = desk(tmp_path, D3, [FLAT] * 3); assert V.tabs(D, p, True, ['NX', 'PW', 'VS'], [])[1][2] == V.paper(p)
 
 def test_guest_tab_shows_a_note_only_when_its_fixed_text_names_a_holding(tmp_path):
-    p, _ = desk(tmp_path, D3, [FLAT] * 3); assert 'Not available' in V.tabs(D, p, True, [], ['Simulated'])[1][2]
+    p, _ = desk(tmp_path, D3, [FLAT] * 3); assert 'Not available' in V.tabs(D, p, True, [], ['Pretend'])[1][2]
 
 def test_missing_files_do_not_break_the_page(tmp_path):
     a, b = V.tabs(None, SP.load(str(tmp_path)), True, ['MSFT'], ['Microsoft']); assert 'No funnel run yet' in a[2] and 'No picked stocks yet' in b[2]
